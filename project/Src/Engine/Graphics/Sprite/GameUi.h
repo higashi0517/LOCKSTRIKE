@@ -16,13 +16,13 @@ public:
 		TextureManager::GetInstance()->LoadTexture("Resources/debugfont.png");
 	}
 	void Begin() { solidIndex_ = 0; glyphIndex_ = 0; }
-	void Rect(float x, float y, float width, float height, const Vector4& color) {
-		DrawSolid({x, y}, {width, height}, {}, 0.0f, color);
+	void Rect(float x, float y, float width, float height, const Vector4& color, float depth = 0.0f) {
+		DrawSolid({x, y}, {width, height}, {}, 0.0f, color, depth, depth);
 	}
-	void Line(const Vector2& start, const Vector2& end, float thickness, const Vector4& color) {
+	void Line(const Vector2& start, const Vector2& end, float thickness, const Vector4& color, float startDepth = 0.0f, float endDepth = 0.0f) {
 		const float dx = end.x - start.x;
 		const float dy = end.y - start.y;
-		DrawSolid(start, {std::hypot(dx, dy), thickness}, {0.0f, 0.5f}, std::atan2(dy, dx), color);
+		DrawSolid(start, {std::hypot(dx, dy), thickness}, {0.0f, 0.5f}, std::atan2(dy, dx), color, startDepth, endDepth);
 	}
 	void Text(std::string_view text, float x, float y, float scale, const Vector4& color) {
 		for (const unsigned char ch : text) {
@@ -44,7 +44,7 @@ public:
 		Text(text, (1280.0f - float(text.size()) * 9.0f * scale) * 0.5f, y, scale, color);
 	}
 private:
-	void DrawSolid(const Vector2& position, const Vector2& size, const Vector2& anchor, float rotation, const Vector4& color) {
+	void DrawSolid(const Vector2& position, const Vector2& size, const Vector2& anchor, float rotation, const Vector4& color, float leftDepth, float rightDepth) {
 		Sprite& sprite = Next(solids_, solidIndex_, "Resources/white1x1.png");
 		sprite.SetTextureSize({1.0f, 1.0f});
 		sprite.SetPosition(position);
@@ -53,6 +53,7 @@ private:
 		sprite.SetRotation(rotation);
 		sprite.SetColor(color);
 		sprite.Update();
+		sprite.SetDepth(leftDepth, rightDepth);
 		sprite.Draw();
 	}
 	Sprite& Next(std::vector<std::unique_ptr<Sprite>>& pool, size_t& index, const char* texture) {

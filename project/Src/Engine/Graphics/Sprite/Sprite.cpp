@@ -1,4 +1,8 @@
 #include "Sprite.h"
+
+namespace {
+	constexpr float kSpriteFarPlane = 100.0f;
+}
 #include "SpriteManager.h"
 #include "GraphicsDevice.h"
 #include "Matrix4x4.h"
@@ -98,9 +102,18 @@ void Sprite::Update()
 
 	Matrix4x4 worldMatrix = MakeAffineMatrix(transform.scale, transform.rotate, transform.translate);
 	Matrix4x4 viewMatrix = MakeIdentity4x4();
-	Matrix4x4 projectionMatrix = MakeOrthographicMatrix(0.0f, 0.0f, float(WinApp::kClientWidth), float(WinApp::kClientHeight), 0.0f, 100.0f);
+	Matrix4x4 projectionMatrix = MakeOrthographicMatrix(0.0f, 0.0f, float(WinApp::kClientWidth), float(WinApp::kClientHeight), 0.0f, kSpriteFarPlane);
 	transformationMatrixData->WVP = Multiply(worldMatrix, Multiply(viewMatrix, projectionMatrix));;
 	transformationMatrixData->World = worldMatrix;
+}
+
+void Sprite::SetDepth(float startDepth, float endDepth)
+{
+	// Apply projected depth to the vertices produced by Update().
+	vertexData[0].position.z = startDepth * kSpriteFarPlane;
+	vertexData[1].position.z = startDepth * kSpriteFarPlane;
+	vertexData[2].position.z = endDepth * kSpriteFarPlane;
+	vertexData[3].position.z = endDepth * kSpriteFarPlane;
 }
 
 void Sprite::Draw()

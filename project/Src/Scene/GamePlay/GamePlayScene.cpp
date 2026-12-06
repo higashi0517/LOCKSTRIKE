@@ -8,15 +8,19 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <numbers>
 
 namespace
 {
-	bool ProjectToScreen(const Matrix4x4& vp, const Vector3& position, Vector2& screen)
+	constexpr int kLockAimFrames = 21;
+
+	bool ProjectToScreen(const Matrix4x4& vp, const Vector3& position, Vector2& screen, float* depth = nullptr)
 	{
 		const float w = position.x * vp.m[0][3] + position.y * vp.m[1][3] + position.z * vp.m[2][3] + vp.m[3][3];
 		if (w <= 0.0f) { return false; }
 		const float z = (position.x * vp.m[0][2] + position.y * vp.m[1][2] + position.z * vp.m[2][2] + vp.m[3][2]) / w;
 		if (z < 0.0f || z > 1.0f) { return false; }
+		if (depth) { *depth = z; }
 		const float x = (position.x * vp.m[0][0] + position.y * vp.m[1][0] + position.z * vp.m[2][0] + vp.m[3][0]) / w;
 		const float y = (position.x * vp.m[0][1] + position.y * vp.m[1][1] + position.z * vp.m[2][1] + vp.m[3][1]) / w;
 		screen = {(x + 1.0f) * 640.0f, (1.0f - y) * 360.0f};
@@ -102,16 +106,17 @@ void GamePlayScene::Initialize(WinApp* winApp, GraphicsDevice* graphicsDevice)
 	enemySpawnController_->Initialize(object3DManager_.get(), "enemy/enemy.obj");
 	enemySpawnController_->SetDespawnDistance(1000.0f);
 	const float courseLength = railCamera_->GetPositionAtProgress(1.0f).z;
-	constexpr float kEnemyDistance = 27.0f;
+	constexpr float kEnemyDistance = 35.0f;
 	for (int i = 0; i < MissionState::kTargetCount; ++i) {
 		const int frame = i * 15 * 60;
 		const float combatProgress = float(frame) * kRailSpeed + kEnemyDistance / courseLength;
 		const Vector3 railPosition = railCamera_->GetPositionAtProgress(combatProgress);
-		const float side = i % 2 == 0 ? -1.25f : 1.25f;
-		const Vector3 destination{railPosition.x + side, railPosition.y, railPosition.z};
-		// Descend inside the flight corridor, clear of the roadside buildings.
-		const Vector3 entranceStart{destination.x, destination.y + 20.0f, destination.z};
-		enemySpawnController_->AddSpawnEvent(frame, destination, entranceStart, 3 * 60);
+		// Descend side by side inside the flight corridor.
+		for (const float side : { -1.75f, 1.75f }) {
+			const Vector3 destination{railPosition.x + side, railPosition.y, railPosition.z};
+			const Vector3 entranceStart{destination.x, destination.y + 20.0f, destination.z};
+			enemySpawnController_->AddSpawnEvent(frame, destination, entranceStart, 3 * 60);
+		}
 	}
 	// スプライト共通部の初期化
 	spriteManager_ = std::make_unique<SpriteManager>();
@@ -448,13 +453,30 @@ void GamePlayScene::Update() {
 	enemySpawnController_->Update(player_->GetTranslate());
 	skydome_->Update();
 	reticle3D_->Update(*camera_);
-	lockOnTarget_ = nullptr;
-	if (reticle3D_->IsVisible()) {
-		lockOnTarget_ = enemySpawnController_->GetLockOnTarget(
-			*camera_,
-			reticle3D_->GetScreenPosition(),
-			70.0f
-		);
+	const auto removeMissingLockTargets = [this]() {
+		std::erase_if(lockOnTargets_, [this](const Enemy* target) {
+			return !enemySpawnController_->ContainsEnemy(target);
+		});
+		std::erase_if(lockAimFrames_, [this](const auto& entry) {
+			return !enemySpawnController_->ContainsEnemy(entry.first);
+		});
+	};
+	removeMissingLockTargets();
+
+	const auto aimedTargets = reticle3D_->IsVisible()
+		? enemySpawnController_->GetLockOnTargets(*camera_, reticle3D_->GetScreenPosition(), 65.0f)
+		: std::vector<const Enemy*>{};
+	std::erase_if(lockAimFrames_, [&aimedTargets](const auto& entry) {
+		return std::find(aimedTargets.begin(), aimedTargets.end(), entry.first) == aimedTargets.end();
+	});
+	for (const Enemy* target : aimedTargets) {
+		if (std::find(lockOnTargets_.begin(), lockOnTargets_.end(), target) != lockOnTargets_.end()) {
+			continue;
+		}
+		if (++lockAimFrames_[target] >= kLockAimFrames) {
+			lockOnTargets_.push_back(target);
+			lockAimFrames_.erase(target);
+		}
 	}
 
 	if (input_->PushKey(DIK_SPACE) && shotCooldown_ == 0) {
@@ -471,18 +493,13 @@ void GamePlayScene::Update() {
 	UpdateProjectiles();
 	CheckProjectileCollisions();
 
-	// 命中で対象が削除された場合は、同じフレームでロック表示も解除する。
-	if (enemySpawnController_->ContainsEnemy(lockOnTarget_)) {
-		Vector3 targetPosition = lockOnTarget_->GetTranslate();
-		// 機体の原点をロックオン中心にする。
-		reticle3D_->UpdateLockMarker(*camera_, &targetPosition);
+	removeMissingLockTargets();
+	std::vector<Vector3> lockMarkerPositions;
+	lockMarkerPositions.reserve(lockOnTargets_.size());
+	for (const Enemy* target : lockOnTargets_) {
+		lockMarkerPositions.push_back(target->GetTranslate());
 	}
-	else {
-		lockOnTarget_ = nullptr;
-		reticle3D_->UpdateLockMarker(*camera_, nullptr);
-	}
-
-	reticle3D_->SetLocked(lockOnTarget_ != nullptr);
+	reticle3D_->UpdateLockMarkers(*camera_, lockMarkerPositions);
 
 	isPlayerEnemyColliding_ =
 		enemySpawnController_->IsCollision(player_->GetCollider());
@@ -508,7 +525,7 @@ void GamePlayScene::Update() {
 	ImGui::Text("3D Reticle: Mouse Cursor");
 	ImGui::Text(
 		"Shot Type: %s",
-		lockOnTarget_ != nullptr ? "HOMING MISSILE" : "NORMAL BULLET"
+		!lockOnTargets_.empty() ? "HOMING MISSILE" : "NORMAL BULLET"
 	);
 	ImGui::Text(
 		"Enemies: %d",
@@ -564,6 +581,10 @@ void GamePlayScene::Draw() {
 		player_->Draw(skinCluster_);
 	}
 	enemySpawnController_->Draw(skinCluster_);
+
+	gameUi_->Begin();
+	spriteManager_->SetCommonRenderState(true);
+	DrawProjectileEffects();
 
 #ifdef _DEBUG
 	if (showDebug_) {
@@ -660,7 +681,37 @@ void GamePlayScene::Draw() {
 	DrawGameUi();
 	DrawStartEffect();
 	if (startFrames_ >= kCountdownFrames &&
-		mission_.GetPhase() == MissionState::Phase::Playing) { reticle3D_->Draw(*gameUi_); }
+		mission_.GetPhase() == MissionState::Phase::Playing) {
+		const auto& viewProjection = camera_->GetViewProjectionMatrix();
+		constexpr int kRingSegments = 32;
+		constexpr float kRingRadius = 32.0f;
+		for (const auto& [target, frames] : lockAimFrames_) {
+			Vector2 center{};
+			if (!ProjectToScreen(viewProjection, target->GetTranslate(), center)) {
+				continue;
+			}
+
+			const auto ringPoint = [center](float fraction) {
+				const float angle = (fraction * 2.0f - 0.5f) * std::numbers::pi_v<float>;
+				return Vector2{
+					center.x + std::cos(angle) * kRingRadius,
+					center.y + std::sin(angle) * kRingRadius
+				};
+			};
+			const float progress = static_cast<float>(frames) / kLockAimFrames;
+			for (int segment = 0; segment < kRingSegments; ++segment) {
+				const float from = static_cast<float>(segment) / kRingSegments;
+				const float to = static_cast<float>(segment + 1) / kRingSegments;
+				const Vector2 start = ringPoint(from);
+				gameUi_->Line(start, ringPoint(to), 4.0f, {0.12f, 0.16f, 0.20f, 0.9f});
+				if (from < progress) {
+					gameUi_->Line(start, ringPoint((std::min)(to, progress)),
+						3.0f, {1.0f, 0.65f, 0.18f, 1.0f});
+				}
+			}
+		}
+		reticle3D_->Draw(*gameUi_);
+	}
 	DrawGameOverEffect();
 	DrawClearEffect();
 
@@ -710,7 +761,8 @@ void GamePlayScene::StartMission()
 	UpdateWind();
 	playerBullets_.clear();
 	enemyBullets_.clear();
-	lockOnTarget_ = nullptr;
+	lockOnTargets_.clear();
+	lockAimFrames_.clear();
 	enemySpawnController_->Reset();
 	enemyBulletTimer_ = 0;
 	shotCooldown_ = 0;
@@ -730,7 +782,7 @@ void GamePlayScene::StartMission()
 	player_->UpdateTransform();
 	skydome_->Update();
 	reticle3D_->Update(*camera_);
-	reticle3D_->UpdateLockMarker(*camera_, nullptr);
+	reticle3D_->UpdateLockMarkers(*camera_, {});
 
 }
 
@@ -741,8 +793,6 @@ void GamePlayScene::DrawGameUi()
 	const Vector4 orange{ 1.0f, 0.6f, 0.15f, 1.0f };
 	const Vector4 cyan{ 0.2f, 0.9f, 0.9f, 1.0f };
 	const Vector4 panel{ 0.025f, 0.045f, 0.08f, 0.94f };
-	gameUi_->Begin();
-	DrawProjectileEffects();
 	for (auto& bullet : playerBullets_) {
 		bullet->Draw();
 	}
@@ -762,8 +812,9 @@ void GamePlayScene::DrawGameUi()
 			if (!ProjectToScreen(vp, p, screen)) { continue; }
 			const auto [x, y] = screen;
 			if (x < 40.0f || x > 1240.0f || y < 128.0f || y > 650.0f) { continue; }
-			// ロック対象には既存のLOCK ON表示があるため二重に表示しない。
-			if (&enemy == lockOnTarget_) { continue; }
+			if (std::find(lockOnTargets_.begin(), lockOnTargets_.end(), &enemy) != lockOnTargets_.end()) {
+				continue;
+			}
 			gameUi_->Rect(x - 34.0f, y - 26.0f, 68.0f, 24.0f, panel);
 			gameUi_->Text("ENEMY", x - 27.0f, y - 25.0f, 1.2f, orange);
 		}
@@ -778,7 +829,9 @@ void GamePlayScene::DrawGameUi()
 		gameUi_->Text("TARGETS " + std::to_string(mission_.GetDefeated()) + "/5", 332, 42, 2, white);
 		gameUi_->Text("TIME " + std::to_string(mission_.GetRemainingSeconds()), 668, 42, 2,
 			mission_.GetRemainingSeconds() <= 15 ? orange : white);
-		gameUi_->Text(lockOnTarget_ ? "LOCK ON" : "SEARCH", 1040, 44, 1.5f, lockOnTarget_ ? orange : muted);
+		const bool hasLock = !lockOnTargets_.empty();
+		gameUi_->Text(hasLock ? "LOCK ON" : "SEARCH",
+			1040, 44, 1.5f, hasLock ? orange : muted);
 		gameUi_->Rect(24, 666, 1232, 34, panel);
 		gameUi_->Text("WASD MOVE   MOUSE AIM   HOLD SPACE FIRE   ESC TITLE   F1 DEBUG", 44, 671, 1.2f, white);
 		if (mission_.IsInvincible()) {
@@ -803,10 +856,11 @@ void GamePlayScene::DrawProjectileEffects()
 
 		if (!effect.burst) {
 			Vector2 screen{};
-			if (!ProjectToScreen(vp, effect.position, screen)) { continue; }
+			float depth = 0.0f;
+			if (!ProjectToScreen(vp, effect.position, screen, &depth)) { continue; }
 			const float size = (enemy ? 6.0f : 5.0f) * opacity;
 			gameUi_->Rect(screen.x - size * 0.5f, screen.y - size * 0.5f, size, size,
-				{color.x, color.y, color.z, opacity * 0.65f});
+				{color.x, color.y, color.z, opacity * 0.65f}, depth);
 			continue;
 		}
 
@@ -825,8 +879,9 @@ void GamePlayScene::DrawProjectileEffects()
 				tail.z + direction.z * 0.25f * opacity
 			};
 			Vector2 start{}, end{};
-			if (ProjectToScreen(vp, tail, start) && ProjectToScreen(vp, head, end)) {
-				gameUi_->Line(start, end, 1.0f + 2.0f * opacity, color);
+			float startDepth = 0.0f, endDepth = 0.0f;
+			if (ProjectToScreen(vp, tail, start, &startDepth) && ProjectToScreen(vp, head, end, &endDepth)) {
+				gameUi_->Line(start, end, 1.0f + 2.0f * opacity, color, startDepth, endDepth);
 			}
 		}
 	}
@@ -1191,21 +1246,28 @@ void GamePlayScene::SpawnPlayerBullet()
 	muzzleFlashPosition_ = start;
 	muzzleFlashFrame_ = uiFrames_;
 
-	if (lockOnTarget_ != nullptr &&
-		enemySpawnController_->ContainsEnemy(lockOnTarget_)) {
+	for (const Enemy* lockedTarget : lockOnTargets_) {
+		const Vector3 position = lockedTarget->GetTranslate();
+		const Vector3 launchDirection = Normalize(Vector3{
+			position.x - start.x,
+			position.y - start.y,
+			position.z - start.z
+		});
 		auto bullet = std::make_unique<HomingProjectile>();
 		bullet->Initialize(
 			spriteManager_.get(),
 			enemySpawnController_.get(),
-			lockOnTarget_,
+			lockedTarget,
 			start,
 			{
-				direction.x * 0.13f,
-				direction.y * 0.13f,
-				direction.z * 0.13f
+				launchDirection.x * 0.13f,
+				launchDirection.y * 0.13f,
+				launchDirection.z * 0.13f
 			}
 		);
 		playerBullets_.push_back(std::move(bullet));
+	}
+	if (!lockOnTargets_.empty()) {
 		return;
 	}
 

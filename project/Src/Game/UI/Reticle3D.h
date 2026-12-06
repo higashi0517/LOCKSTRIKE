@@ -4,6 +4,8 @@
 #include "Sprite.h"
 #include <memory>
 #include <array>
+#include <span>
+#include <vector>
 
 class GameUi;
 class SpriteManager;
@@ -16,8 +18,7 @@ public:
 	void Initialize(SpriteManager* spriteManager, WinApp* winApp);
 	void Update(const Camera& camera);
 	void Draw(GameUi& ui);
-	void SetLocked(bool isLocked) { isLocked_ = isLocked; }
-	void UpdateLockMarker(const Camera& camera, const Vector3* targetPosition);
+	void UpdateLockMarkers(const Camera& camera, std::span<const Vector3> targetPositions);
 	void DrawDebug(
 		const Matrix4x4& viewProjectionMatrix,
 		const Vector3& playerPosition,
@@ -34,11 +35,20 @@ private:
 		const Camera& camera,
 		const Vector3& worldPosition,
 		Vector2& screenPosition) const;
-	std::array<std::unique_ptr<Sprite>, 8> lockCorners_;
-	std::array<std::unique_ptr<Sprite>, 8> lockCornerOutlines_;
-	std::array<std::unique_ptr<Sprite>, 7> lockLabel_;
-	std::unique_ptr<Sprite> lockLabelBackground_;
-	bool isLockMarkerVisible_ = false;
+	struct LockMarker {
+		std::array<std::unique_ptr<Sprite>, 8> corners;
+		std::array<std::unique_ptr<Sprite>, 8> outlines;
+		std::array<std::unique_ptr<Sprite>, 7> label;
+		std::unique_ptr<Sprite> background;
+		Vector2 labelCenter{};
+	};
+
+	LockMarker CreateLockMarker() const;
+	void UpdateLockMarker(LockMarker& marker, const Vector2& center, float pulse, const Vector2& labelCenter);
+
+	SpriteManager* spriteManager_ = nullptr;
+	std::vector<LockMarker> lockMarkers_;
+	std::size_t visibleLockMarkers_ = 0;
 	float lockPulse_ = 0.0f;
 
 	WinApp* winApp_ = nullptr;

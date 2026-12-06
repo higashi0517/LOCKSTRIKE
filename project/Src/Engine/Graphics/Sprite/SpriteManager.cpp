@@ -14,7 +14,7 @@ void SpriteManager::Initialize(GraphicsDevice* graphicsDevice) {
     CreateGraphicsPipelineState();
 }
 
-void SpriteManager::SetCommonRenderState()
+void SpriteManager::SetCommonRenderState(bool readSceneDepth)
 {
     assert(graphicsDevice_);
     auto* commandList = graphicsDevice_->GetCommandList().Get();
@@ -25,7 +25,7 @@ void SpriteManager::SetCommonRenderState()
     SrvManager::GetInstance()->PreDraw();
 
     graphicsDevice_->GetCommandList()->SetGraphicsRootSignature(rootSignature_.Get());
-    graphicsDevice_->GetCommandList()->SetPipelineState(graphicsPipelineState_.Get());
+    graphicsDevice_->GetCommandList()->SetPipelineState(readSceneDepth ? depthReadPipelineState_.Get() : graphicsPipelineState_.Get());
     graphicsDevice_->GetCommandList()->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }
 
@@ -165,6 +165,12 @@ void SpriteManager::CreateGraphicsPipelineState() {
 
     HRESULT hr = graphicsDevice_->GetDevice()->CreateGraphicsPipelineState(
         &desc, IID_PPV_ARGS(&graphicsPipelineState_)
+    );
+    assert(SUCCEEDED(hr));
+
+    desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+    hr = graphicsDevice_->GetDevice()->CreateGraphicsPipelineState(
+        &desc, IID_PPV_ARGS(&depthReadPipelineState_)
     );
     assert(SUCCEEDED(hr));
 }

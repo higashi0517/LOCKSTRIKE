@@ -34,7 +34,7 @@ public:
 	void Reset();
 
 	const Enemy* GetNearestEnemy(const Vector3& position) const;
-	const Enemy* GetLockOnTarget(
+	std::vector<const Enemy*> GetLockOnTargets(
 		const Camera& camera,
 		const Vector2& reticlePosition,
 		float lockOnRadius) const;

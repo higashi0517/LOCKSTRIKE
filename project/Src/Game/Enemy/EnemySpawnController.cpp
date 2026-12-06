@@ -105,7 +105,7 @@ const Enemy* EnemySpawnController::GetNearestEnemy(
 	return nearestEnemy;
 }
 
-const Enemy* EnemySpawnController::GetLockOnTarget(
+std::vector<const Enemy*> EnemySpawnController::GetLockOnTargets(
 	const Camera& camera,
 	const Vector2& reticlePosition,
 	float lockOnRadius) const
@@ -114,8 +114,7 @@ const Enemy* EnemySpawnController::GetLockOnTarget(
 	constexpr float kScreenHeight = 720.0f;
 	const Matrix4x4& viewProjection = camera.GetViewProjectionMatrix();
 	const float lockOnRadiusSquared = lockOnRadius * lockOnRadius;
-	float nearestScreenDistanceSquared = FLT_MAX;
-	const Enemy* lockOnTarget = nullptr;
+	std::vector<const Enemy*> targets;
 
 	for (const auto& enemy : enemies_) {
 		Vector3 position = enemy->GetTranslate();
@@ -156,14 +155,14 @@ const Enemy* EnemySpawnController::GetLockOnTarget(
 		const float dx = screenPosition.x - reticlePosition.x;
 		const float dy = screenPosition.y - reticlePosition.y;
 		const float screenDistanceSquared = dx * dx + dy * dy;
-		if (screenDistanceSquared <= lockOnRadiusSquared &&
-			screenDistanceSquared < nearestScreenDistanceSquared) {
-			nearestScreenDistanceSquared = screenDistanceSquared;
-			lockOnTarget = enemy.get();
+		if (screenPosition.x >= 0.0f && screenPosition.x <= kScreenWidth &&
+			screenPosition.y >= 0.0f && screenPosition.y <= kScreenHeight &&
+			screenDistanceSquared <= lockOnRadiusSquared) {
+			targets.push_back(enemy.get());
 		}
 	}
 
-	return lockOnTarget;
+	return targets;
 }
 
 void EnemySpawnController::EditEnemyTransform(
@@ -223,7 +222,7 @@ void EnemySpawnController::Spawn(const SpawnEvent& event)
 {
 	auto enemy = std::make_unique<Enemy>();
 	enemy->Initialize(object3DManager_, modelFileName_);
-	enemy->SetScale({ 0.75f, 0.75f, 0.75f });
+	enemy->SetScale({ 0.5f, 0.5f, 0.5f });
 	enemy->StartEntrance(event.entranceStart, event.position, event.entranceDuration);
 	enemies_.push_back(std::move(enemy));
 }

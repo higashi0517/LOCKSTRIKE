@@ -95,6 +95,7 @@ public:
 	const Vector2& GetTextureSize() const { return textureSize; }         // テクスチャ切り出しサイズ
 
 	// setter
+	void SetDepth(float startDepth, float endDepth);
 	void SetPosition(const Vector2& pos) { this->position = pos; }                       // 位置
 	void SetRotation(float rot) { this->rotation = rot; }                                // 回転
 	void SetColor(const Vector4& color) { this->materialData->color = color; }           // 色

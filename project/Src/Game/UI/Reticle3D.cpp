@@ -23,27 +23,33 @@ void Reticle3D::Initialize(SpriteManager* spriteManager, WinApp* winApp)
 	assert(spriteManager != nullptr);
 	assert(winApp != nullptr);
 	winApp_ = winApp;
+	spriteManager_ = spriteManager;
 
 	TextureManager::GetInstance()->LoadTexture("Resources/debugfont.png");
+}
+
+Reticle3D::LockMarker Reticle3D::CreateLockMarker() const
+{
+	LockMarker marker;
 	auto makeSolid = [&]() {
 		auto part = std::make_unique<Sprite>();
-		part->Initialize(spriteManager, "Resources/white1x1.png");
+		part->Initialize(spriteManager_, "Resources/white1x1.png");
 		part->SetTextureSize({ 1.0f, 1.0f });
 		part->SetAnchorPoint({ 0.5f, 0.5f });
 		return part;
 	};
-	for (size_t i = 0; i < lockCorners_.size(); ++i) {
-		lockCorners_[i] = makeSolid();
-		lockCornerOutlines_[i] = makeSolid();
+	for (size_t i = 0; i < marker.corners.size(); ++i) {
+		marker.corners[i] = makeSolid();
+		marker.outlines[i] = makeSolid();
 	}
-	lockLabelBackground_ = makeSolid();
-	lockLabelBackground_->SetColor({ 0.02f, 0.02f, 0.03f, 0.9f });
-	lockLabelBackground_->SetSize({ 146.0f, 38.0f });
+	marker.background = makeSolid();
+	marker.background->SetColor({ 0.02f, 0.02f, 0.03f, 0.9f });
+	marker.background->SetSize({ 146.0f, 38.0f });
 	constexpr char label[] = "LOCK ON";
-	for (size_t i = 0; i < lockLabel_.size(); ++i) {
-		auto& letter = lockLabel_[i];
+	for (size_t i = 0; i < marker.label.size(); ++i) {
+		auto& letter = marker.label[i];
 		letter = std::make_unique<Sprite>();
-		letter->Initialize(spriteManager, "Resources/debugfont.png");
+		letter->Initialize(spriteManager_, "Resources/debugfont.png");
 		// 既存フォントはASCII 32から、9x18ピクセル・横14文字で並ぶ。
 		const int glyph = label[i] - ' ';
 		letter->SetTextureLeftTop({ float(glyph % 14 * 9), float(glyph / 14 * 18) });
@@ -51,6 +57,7 @@ void Reticle3D::Initialize(SpriteManager* spriteManager, WinApp* winApp)
 		letter->SetSize({ 18.0f, 32.0f });
 		letter->SetColor({ 1.0f, 0.75f, 0.2f, 1.0f });
 	}
+	return marker;
 }
 
 void Reticle3D::Update(const Camera& camera)
@@ -127,11 +134,12 @@ void Reticle3D::Update(const Camera& camera)
 
 void Reticle3D::Draw(GameUi& ui)
 {
-	if (isLockMarkerVisible_) {
-		for (auto& outline : lockCornerOutlines_) { outline->Draw(); }
-		for (auto& corner : lockCorners_) { corner->Draw(); }
-		lockLabelBackground_->Draw();
-		for (auto& letter : lockLabel_) { letter->Draw(); }
+	for (std::size_t i = 0; i < visibleLockMarkers_; ++i) {
+		auto& marker = lockMarkers_[i];
+		for (auto& outline : marker.outlines) { outline->Draw(); }
+		for (auto& corner : marker.corners) { corner->Draw(); }
+		marker.background->Draw();
+		for (auto& letter : marker.label) { letter->Draw(); }
 	}
 	if (!isVisible_) { return; }
 
@@ -156,20 +164,53 @@ void Reticle3D::Draw(GameUi& ui)
 	}
 }
 
-void Reticle3D::UpdateLockMarker(const Camera& camera, const Vector3* targetPosition)
+void Reticle3D::UpdateLockMarkers(const Camera& camera, std::span<const Vector3> targetPositions)
 {
-	Vector2 center{};
-	isLockMarkerVisible_ = isVisible_ && targetPosition &&
-		WorldToScreen(camera, *targetPosition, center) &&
-		center.x >= 0.0f && center.x <= kScreenWidth &&
-		center.y >= 0.0f && center.y <= kScreenHeight;
-	SetLocked(isLockMarkerVisible_);
-	if (!isLockMarkerVisible_) {
-		lockPulse_ = 0.0f;
-		return;
+	visibleLockMarkers_ = 0;
+	if (!targetPositions.empty()) {
+		lockPulse_ = std::fmod(lockPulse_ + 0.08f, 6.2831853f);
+		const float pulse = (std::sin(lockPulse_) + 1.0f) * 0.5f;
+		for (const Vector3& position : targetPositions) {
+			Vector2 center{};
+			if (!WorldToScreen(camera, position, center) ||
+				center.x < 0.0f || center.x > kScreenWidth ||
+				center.y < 0.0f || center.y > kScreenHeight) {
+				continue;
+			}
+
+			Vector2 labelCenter{
+				std::clamp(center.x, 77.0f, kScreenWidth - 77.0f),
+				std::clamp(center.y - 72.0f - pulse * 4.0f, 23.0f, kScreenHeight - 23.0f)
+			};
+			const float preferredY = labelCenter.y;
+			const auto visibleEnd = lockMarkers_.begin() + visibleLockMarkers_;
+			while (std::any_of(lockMarkers_.begin(), visibleEnd, [&](const LockMarker& other) {
+				return std::abs(labelCenter.x - other.labelCenter.x) < 146.0f &&
+					std::abs(labelCenter.y - other.labelCenter.y) < 38.0f;
+			})) {
+				labelCenter.y -= 40.0f;
+				if (labelCenter.y < 23.0f) {
+					labelCenter.y = preferredY;
+					break;
+				}
+			}
+
+			if (visibleLockMarkers_ == lockMarkers_.size()) {
+				lockMarkers_.push_back(CreateLockMarker());
+			}
+			UpdateLockMarker(lockMarkers_[visibleLockMarkers_], center, pulse, labelCenter);
+			++visibleLockMarkers_;
+		}
 	}
-	lockPulse_ = std::fmod(lockPulse_ + 0.08f, 6.2831853f);
-	const float pulse = (std::sin(lockPulse_) + 1.0f) * 0.5f;
+	isLocked_ = !targetPositions.empty();
+	if (!isLocked_) {
+		lockPulse_ = 0.0f;
+	}
+}
+
+void Reticle3D::UpdateLockMarker(
+	LockMarker& marker, const Vector2& center, float pulse, const Vector2& labelCenter)
+{
 	const float halfWidth = 38.0f + pulse * 4.0f;
 	const float halfHeight = 46.0f + pulse * 4.0f;
 	for (size_t i = 0; i < 4; ++i) {
@@ -182,26 +223,24 @@ void Reticle3D::UpdateLockMarker(const Camera& camera, const Vector3* targetPosi
 				center.x + sx * (halfWidth - (axis == 0 ? 7.0f : 0.0f)),
 				center.y + sy * (halfHeight - (axis == 1 ? 7.0f : 0.0f))
 			};
-			auto& outline = lockCornerOutlines_[index];
+			auto& outline = marker.outlines[index];
 			outline->SetPosition(position);
 			outline->SetSize({ size.x + 4.0f, size.y + 4.0f });
 			outline->SetColor({ 0.02f, 0.02f, 0.03f, 0.9f });
 			outline->Update();
-			auto& corner = lockCorners_[index];
+			auto& corner = marker.corners[index];
 			corner->SetPosition(position);
 			corner->SetSize(size);
 			corner->SetColor({ 1.0f, 0.4f + pulse * 0.25f, 0.08f, 1.0f });
 			corner->Update();
 		}
 	}
-	// 画面端でもラベル全体が読める位置に収める。
-	const float labelX = std::clamp(center.x, 77.0f, kScreenWidth - 77.0f);
-	const float labelY = std::clamp(center.y - halfHeight - 26.0f, 23.0f, kScreenHeight - 23.0f);
-	lockLabelBackground_->SetPosition({ labelX, labelY });
-	lockLabelBackground_->Update();
-	for (size_t i = 0; i < lockLabel_.size(); ++i) {
-		lockLabel_[i]->SetPosition({ labelX - 63.0f + float(i) * 18.0f, labelY - 16.0f });
-		lockLabel_[i]->Update();
+	marker.labelCenter = labelCenter;
+	marker.background->SetPosition(labelCenter);
+	marker.background->Update();
+	for (size_t i = 0; i < marker.label.size(); ++i) {
+		marker.label[i]->SetPosition({ labelCenter.x - 63.0f + float(i) * 18.0f, labelCenter.y - 16.0f });
+		marker.label[i]->Update();
 	}
 }
 

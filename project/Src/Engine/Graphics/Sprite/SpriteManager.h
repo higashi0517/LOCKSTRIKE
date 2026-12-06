@@ -9,7 +9,7 @@ class SpriteManager {
 public:
     void Initialize(GraphicsDevice* graphicsDevice);
     GraphicsDevice* GetGraphicsDevice() const { return graphicsDevice_; }
-    void SetCommonRenderState();
+    void SetCommonRenderState(bool readSceneDepth = false);
 
 private:
     void CreateRootSignature();
@@ -20,4 +20,5 @@ private:
 
     Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> graphicsPipelineState_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> depthReadPipelineState_;
 };
