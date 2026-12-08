@@ -13,6 +13,16 @@
 namespace
 {
 	constexpr int kLockAimFrames = 21;
+	constexpr float kRailSpeed = 1.0f / (75.0f * 60.0f);
+	constexpr int kBoostFrames = 45;
+	constexpr float kBoostMultiplier = 1.75f;
+	constexpr int kRollFrames = 30;
+
+	float RollProgress(int frames)
+	{
+		const float t = 1.0f - float(frames) / float(kRollFrames);
+		return t * t * (3.0f - 2.0f * t);
+	}
 
 	bool ProjectToScreen(const Matrix4x4& vp, const Vector3& position, Vector2& screen, float* depth = nullptr)
 	{
@@ -53,7 +63,6 @@ void GamePlayScene::Initialize(WinApp* winApp, GraphicsDevice* graphicsDevice)
 	// ゲーム開始時からレールに沿って自動で進む。
 	railCamera_ = std::make_unique<RailCamera>();
 	// Cover 270 world units in 75 seconds.
-	constexpr float kRailSpeed = 1.0f / (75.0f * 60.0f);
 	railCamera_->Initialize(camera_.get(), {
 		{ 0.0f, 0.0f, -45.0f },
 		{ 0.0f, 0.0f,   0.0f },
@@ -276,6 +285,7 @@ void GamePlayScene::Update() {
 
 	input_->Update();
 	++uiFrames_;
+	player_->AdvancePropeller(1.0f / 60.0f);
 	std::erase_if(projectileEffects_, [this](const ProjectileEffect& effect) {
 		return uiFrames_ - effect.frame >= kProjectileEffectFrames;
 	});
@@ -405,6 +415,25 @@ void GamePlayScene::Update() {
 #endif
 
 
+	if (boostFrames_ > 0) { --boostFrames_; }
+	if (boostFrames_ == 0 && (input_->TriggerKey(DIK_LSHIFT) || input_->TriggerKey(DIK_RSHIFT))) {
+		boostFrames_ = kBoostFrames;
+	}
+
+	float rollMovement = 0.0f;
+	if (rollFrames_ == 0) {
+		rollDirection_ = float(input_->TriggerKey(DIK_E)) - float(input_->TriggerKey(DIK_Q));
+		if (rollDirection_ != 0.0f) { rollFrames_ = kRollFrames; }
+	}
+	if (rollFrames_ > 0) {
+		constexpr float kRollDistance = 1.6f;
+		const float previousProgress = RollProgress(rollFrames_);
+		const float progress = RollProgress(--rollFrames_);
+		rollMovement = rollDirection_ * kRollDistance * (progress - previousProgress);
+		rollAngle_ = rollFrames_ > 0 ? -rollDirection_ * 2.0f * std::numbers::pi_v<float> * progress : 0.0f;
+	}
+
+	player_->SetLocalRoll(rollAngle_);
 	if (railCamera_->IsActive()) {
 		constexpr float kRailMoveSpeed = 0.08f;
 		const Vector2 previousOffset = railPlayerOffset_;
@@ -423,9 +452,11 @@ void GamePlayScene::Update() {
 
 		railPlayerOffset_.x = std::clamp(railPlayerOffset_.x, -3.5f, 3.5f);
 		railPlayerOffset_.y = std::clamp(railPlayerOffset_.y, -1.5f, 2.5f);
+		const float horizontal = (railPlayerOffset_.x - previousOffset.x) / kRailMoveSpeed;
+		railPlayerOffset_.x = std::clamp(railPlayerOffset_.x + rollMovement, -3.5f, 3.5f);
 
+		railCamera_->SetSpeed(kRailSpeed * (boostFrames_ > 0 ? kBoostMultiplier : 1.0f));
 		railCamera_->Update();
-		UpdateWind();
 		const Vector3 railPosition = railCamera_->GetRailPosition();
 		const Vector3 railRight = railCamera_->GetRight();
 		const Vector3 playerPosition = {
@@ -436,13 +467,21 @@ void GamePlayScene::Update() {
 		player_->SetTranslate(playerPosition);
 		player_->SetRotate(railCamera_->GetRailRotation());
 		player_->UpdateMovementTilt(
-			(railPlayerOffset_.x - previousOffset.x) / kRailMoveSpeed,
+			horizontal,
 			(railPlayerOffset_.y - previousOffset.y) / kRailMoveSpeed);
 		player_->UpdateTransform();
 	}
 	else {
 		player_->Update(input_.get());
 		Vector3 position = player_->GetTranslate();
+		const Vector3& rotation = player_->GetRotate();
+		position.x += std::cos(rotation.y) * rollMovement;
+		position.z -= std::sin(rotation.y) * rollMovement;
+		if (boostFrames_ > 0) {
+			constexpr float kFreeBoostSpeed = 0.24f;
+			position.x += std::sin(rotation.y) * kFreeBoostSpeed;
+			position.z += std::cos(rotation.y) * kFreeBoostSpeed;
+		}
 		position.x = std::clamp(position.x, -12.0f, 12.0f);
 		position.z = std::clamp(position.z, -4.0f, 30.0f);
 		player_->SetTranslate(position);
@@ -506,6 +545,10 @@ void GamePlayScene::Update() {
 
 	if (isPlayerEnemyColliding_) { mission_.Damage(); }
 	mission_.Resolve();
+	if (rollFrames_ > 0 && mission_.GetPhase() != MissionState::Phase::Playing) {
+		player_->SetLocalRoll(0.0f);
+		player_->UpdateTransform();
+	}
 	if (mission_.GetPhase() == MissionState::Phase::GameOver) {
 		gameOverFrames_ = 0;
 		crashStartPosition_ = player_->GetTranslate();
@@ -672,8 +715,8 @@ void GamePlayScene::Draw() {
 
 	// === スプライト描画 ===
 	spriteManager_->SetCommonRenderState();
-	if (railCamera_->IsActive() && startFrames_ >= kCountdownFrames &&
-		mission_.GetPhase() == MissionState::Phase::Playing) {
+	if (boostFrames_ > 0 && mission_.GetPhase() == MissionState::Phase::Playing) {
+		UpdateWind();
 		for (const auto& streak : windStreaks_) {
 			streak->Draw();
 		}
@@ -757,8 +800,11 @@ void GamePlayScene::StartMission()
 	startFrames_ = 0;
 	gameOverFrames_ = 0;
 	uiFrames_ = 0;
-	windTime_ = 0.0f;
-	UpdateWind();
+	boostFrames_ = 0;
+	rollFrames_ = 0;
+	rollDirection_ = 0.0f;
+	rollAngle_ = 0.0f;
+	player_->SetLocalRoll(0.0f);
 	playerBullets_.clear();
 	enemyBullets_.clear();
 	lockOnTargets_.clear();
@@ -772,6 +818,7 @@ void GamePlayScene::StartMission()
 	isPlayerEnemyColliding_ = false;
 	showDebug_ = false;
 	railCamera_->Reset();
+	railCamera_->SetSpeed(kRailSpeed);
 	railCamera_->SetActive(true);
 	railPlayerOffset_ = { 0.0f, 0.0f };
 	player_->ResetMovementTilt();
@@ -1183,22 +1230,31 @@ void GamePlayScene::InitializeWind()
 
 void GamePlayScene::UpdateWind()
 {
-	windTime_ = std::fmod(windTime_ + 2.0f / 60.0f, 12.0f);
-	const float progress = railCamera_->GetProgress();
-	const float flightFade = std::clamp((std::min)(progress, 1.0f - progress) * 75.0f, 0.0f, 1.0f);
-	constexpr float kFullTurn = 6.2831853f;
+	const Matrix4x4 world = player_->GetWorldMatrix();
+	const Matrix4x4 worldViewProjection = Multiply(world, camera_->GetViewProjectionMatrix());
+	const float elapsed = float(kBoostFrames - boostFrames_);
+	const float fade = std::clamp(float(boostFrames_) / 8.0f, 0.0f, 1.0f);
+
 	for (size_t i = 0; i < windStreaks_.size(); ++i) {
-		const float phase = std::fmod(windTime_ * (0.75f + 0.25f * float(i % 3))
-			+ float((i * 7) % windStreaks_.size()) / float(windStreaks_.size()), 1.0f);
-		const float angle = kFullTurn * (float(i) + 0.21f * float(i % 4)) / float(windStreaks_.size());
-		const Vector2 direction = {820.0f * std::cos(angle), 480.0f * std::sin(angle)};
-		const float distance = 0.40f + 0.78f * phase * phase;
-		const float fade = std::sin(phase * kFullTurn * 0.5f);
+		const float side = i % 2 == 0 ? -1.0f : 1.0f;
+		const float lane = float(i / 2);
+		const float phase = std::fmod(elapsed / 10.0f + lane / 3.0f, 1.0f);
+		const Vector3 wing = {side * (2.75f - 0.18f * lane), 0.16f, 1.3f - 0.2f * lane};
+		const Vector3 tail = {wing.x + side * 0.28f, wing.y, wing.z - (2.2f + phase * 1.4f)};
+		Vector2 start{};
+		Vector2 end{};
 		auto& streak = windStreaks_[i];
-		streak->SetPosition({640.0f + direction.x * distance, 205.0f + direction.y * distance});
+		if (!ProjectToScreen(worldViewProjection, wing, start) ||
+			!ProjectToScreen(worldViewProjection, tail, end)) {
+			streak->SetColor({0.8f, 0.93f, 1.0f, 0.0f});
+			streak->Update();
+			continue;
+		}
+		const Vector2 direction = {end.x - start.x, end.y - start.y};
+		streak->SetPosition({(start.x + end.x) * 0.5f, (start.y + end.y) * 0.5f});
 		streak->SetRotation(std::atan2(direction.y, direction.x));
-		streak->SetSize({30.0f + 135.0f * phase, 1.5f + 2.0f * phase});
-		streak->SetColor({0.80f, 0.93f, 1.0f, 0.54f * fade * flightFade});
+		streak->SetSize({std::hypot(direction.x, direction.y), 3.5f});
+		streak->SetColor({0.8f, 0.93f, 1.0f, fade * (0.4f + 0.5f * std::sin(phase * std::numbers::pi_v<float>))});
 		streak->Update();
 	}
 }

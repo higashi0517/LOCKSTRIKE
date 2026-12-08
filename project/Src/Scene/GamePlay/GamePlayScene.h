@@ -103,8 +103,11 @@ private:
 	std::unique_ptr<Skydome> skydome_;
 	std::vector<std::unique_ptr<Object3D>> scenery_;
 	std::vector<Collider> sceneryColliders_;
-	std::array<std::unique_ptr<Sprite>, 24> windStreaks_;
-	float windTime_ = 0.0f;
+	std::array<std::unique_ptr<Sprite>, 6> windStreaks_;
+	int boostFrames_ = 0;
+	int rollFrames_ = 0;
+	float rollDirection_ = 0.0f;
+	float rollAngle_ = 0.0f;
 	void InitializeScenery();
 	void InitializeWind();
 	void UpdateWind();

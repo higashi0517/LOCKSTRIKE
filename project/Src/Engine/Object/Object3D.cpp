@@ -84,13 +84,11 @@ void Object3D::Initialize(Object3DManager* object3DManager)
 
 void Object3D::Update()
 {
-	Matrix4x4 worldMatrix =
-		MakeAffineMatrix(
-			transform.scale,
-			transform.rotate,
-			transform.translate
-		);
+	Update(MakeAffineMatrix(transform.scale, transform.rotate, transform.translate));
+}
 
+void Object3D::Update(const Matrix4x4& worldMatrix)
+{
 	if (camera) {
 		const Matrix4x4& viewProjectionMatrix =
 			camera->GetViewProjectionMatrix();

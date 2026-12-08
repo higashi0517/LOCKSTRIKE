@@ -1,11 +1,13 @@
 #include "Player.h"
 
 #include "Input.h"
+#include "ModelManager.h"
 #include "Object3DManager.h"
 #include "Skeleton.h"
 #include <cassert>
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 void Player::Initialize(Object3DManager* object3DManager, const std::string& modelFileName)
 {
@@ -14,6 +16,16 @@ void Player::Initialize(Object3DManager* object3DManager, const std::string& mod
 	object3D_ = std::make_unique<Object3D>();
 	object3D_->Initialize(object3DManager);
 	object3D_->SetModel(modelFileName);
+
+	propeller_.reset();
+	propellerAngle_ = 0.0f;
+	if (modelFileName == "player/player.obj") {
+		constexpr char kPropellerModel[] = "player/propeller.obj";
+		ModelManager::GetInstance()->LoadModel(kPropellerModel);
+		propeller_ = std::make_unique<Object3D>();
+		propeller_->Initialize(object3DManager);
+		propeller_->SetModel(kPropellerModel);
+	}
 	baseRotation_ = object3D_->GetRotate();
 	movementTilt_ = {};
 
@@ -84,13 +96,25 @@ void Player::ApplyRotation()
 
 void Player::UpdateTransform()
 {
-	object3D_->Update();
+	object3D_->Update(GetWorldMatrix());
 	UpdateCollider();
+}
+
+void Player::AdvancePropeller(float deltaTime)
+{
+	constexpr float kRadiansPerTurn = 2.0f * std::numbers::pi_v<float>;
+	constexpr float kTurnsPerSecond = 9.0f;
+	propellerAngle_ = std::fmod(propellerAngle_ + kRadiansPerTurn * kTurnsPerSecond * deltaTime, kRadiansPerTurn);
 }
 
 void Player::Draw(const SkinCluster& skinCluster)
 {
 	object3D_->Draw(skinCluster);
+	if (propeller_) {
+		const Matrix4x4 propellerWorld = Multiply(MakeRotateZMatrix(propellerAngle_), GetWorldMatrix());
+		propeller_->Update(propellerWorld);
+		propeller_->Draw(skinCluster);
+	}
 }
 
 void Player::SetTranslate(const Vector3& translate)
@@ -128,10 +152,24 @@ const Vector3& Player::GetScale() const
 	return object3D_->GetScale();
 }
 
+Matrix4x4 Player::GetWorldMatrix() const
+{
+	const Vector3& scale = object3D_->GetScale();
+	const Vector3& rotation = object3D_->GetRotate();
+	const Vector3& position = object3D_->GetTranslate();
+	if (localRoll_ == 0.0f) {
+		return MakeAffineMatrix(scale, rotation, position);
+	}
+
+	const Matrix4x4 local = Multiply(MakeScaleMatrix(scale), MakeRotateZMatrix(localRoll_));
+	const Matrix4x4 pose = MakeAffineMatrix({1.0f, 1.0f, 1.0f}, rotation, position);
+	return Multiply(local, pose);
+}
+
 void Player::UpdateCollider()
 {
 	// OBJの原点を中心に、機体全体を囲む箱を回転・拡縮する。
-	const auto matrix = MakeAffineMatrix(object3D_->GetScale(), object3D_->GetRotate(), { 0.0f, 0.0f, 0.0f });
+	const Matrix4x4 matrix = GetWorldMatrix();
 	constexpr Vector3 half = { 2.757f, 1.365f, 2.879f };
 	collider_.SetHalfSize({
 		std::abs(matrix.m[0][0]) * half.x + std::abs(matrix.m[1][0]) * half.y + std::abs(matrix.m[2][0]) * half.z,

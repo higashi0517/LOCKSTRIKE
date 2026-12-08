@@ -57,6 +57,7 @@ public:
 	void Initialize(Object3DManager* object3DManager);
 	// 更新
 	void Update();
+	void Update(const Matrix4x4& worldMatrix);
 	// 描画
 	void Draw(const SkinCluster& skinCluster);
 

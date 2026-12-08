@@ -93,6 +93,7 @@ void TitleScene::UpdateAnimation()
 {
 	constexpr float kDeltaTime = 1.0f / 60.0f;
 	titleTime_ += kDeltaTime;
+	player_->AdvancePropeller(kDeltaTime);
 	if (titleLaunching_) {
 		if (titleLaunchFrames_ >= kTitleLaunchFrames) {
 			SceneManager::GetInstance()->ChangeScene("GAMEPLAY");
