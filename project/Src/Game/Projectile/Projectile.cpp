@@ -25,12 +25,19 @@ void Projectile::Initialize(
 	isActive_ = true;
 	isVisible_ = false;
 
-	sprite_ = std::make_unique<Sprite>();
-	sprite_->Initialize(spriteManager, textureFilePath);
+	if (!sprite_) {
+		sprite_ = std::make_unique<Sprite>();
+		sprite_->Initialize(spriteManager, textureFilePath);
+		glow_ = std::make_unique<Sprite>();
+		glow_->Initialize(spriteManager, textureFilePath);
+		textureFilePath_ = textureFilePath;
+	} else if (textureFilePath_ != textureFilePath) {
+		sprite_->ChangeTexture(textureFilePath);
+		glow_->ChangeTexture(textureFilePath);
+		textureFilePath_ = textureFilePath;
+	}
 	sprite_->SetAnchorPoint({ 0.5f, 0.5f });
 	sprite_->SetColor({ 0.65f + color.x * 0.35f, 0.65f + color.y * 0.35f, 0.65f + color.z * 0.35f, color.w });
-	glow_ = std::make_unique<Sprite>();
-	glow_->Initialize(spriteManager, textureFilePath);
 	glow_->SetAnchorPoint({ 0.5f, 0.5f });
 	glow_->SetColor({ color.x, color.y, color.z, 0.75f * color.w });
 	sprite_->SetSize({ 20.0f, 20.0f });

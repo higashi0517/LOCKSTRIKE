@@ -31,6 +31,7 @@
 class WinApp;
 class GraphicsDevice;
 class RenderTexture;
+class ProjectilePool;
 
 class GamePlayScene : public BaseScene
 {
@@ -111,8 +112,9 @@ private:
 	void InitializeScenery();
 	void InitializeWind();
 	void UpdateWind();
-	std::vector<std::unique_ptr<Projectile>> playerBullets_;
-	std::vector<std::unique_ptr<Projectile>> enemyBullets_;
+	std::unique_ptr<ProjectilePool> projectilePool_;
+	std::vector<Projectile*> playerBullets_;
+	std::vector<Projectile*> enemyBullets_;
 	std::unique_ptr<Reticle3D> reticle3D_;
 	std::vector<const Enemy*> lockOnTargets_;
 	std::unordered_map<const Enemy*, int> lockAimFrames_;

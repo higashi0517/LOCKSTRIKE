@@ -9,6 +9,39 @@
 #include <cassert>
 #include <cmath>
 #include <numbers>
+#include <typeinfo>
+#include <utility>
+
+class ProjectilePool {
+public:
+	template <typename T, typename Initialize>
+	T* Acquire(Initialize&& initialize)
+	{
+		for (const auto& projectile : projectiles_) {
+			if (!projectile->IsActive() && typeid(*projectile) == typeid(T)) {
+				auto* reusable = static_cast<T*>(projectile.get());
+				initialize(*reusable);
+				return reusable;
+			}
+		}
+
+		auto projectile = std::make_unique<T>();
+		T* result = projectile.get();
+		projectiles_.push_back(std::move(projectile));
+		initialize(*result);
+		return result;
+	}
+
+	void Reset()
+	{
+		for (const auto& projectile : projectiles_) {
+			projectile->Deactivate();
+		}
+	}
+
+private:
+	std::vector<std::unique_ptr<Projectile>> projectiles_;
+};
 
 namespace
 {
@@ -42,6 +75,7 @@ void GamePlayScene::Initialize(WinApp* winApp, GraphicsDevice* graphicsDevice)
 {
 	winApp_ = winApp;
 	graphicsDevice_ = graphicsDevice;
+	projectilePool_ = std::make_unique<ProjectilePool>();
 
 	// 3Dモデルマネジャの初期化
 	ModelManager::GetInstance()->LoadModel("player/player.obj");
@@ -660,7 +694,7 @@ void GamePlayScene::Draw() {
 		);
 	}
 
-	for (const auto& bullet : playerBullets_) {
+	for (const Projectile* bullet : playerBullets_) {
 		bullet->GetCollider().Draw(
 			viewProjectionMatrix,
 			1280.0f,
@@ -668,7 +702,7 @@ void GamePlayScene::Draw() {
 			{ 0.0f, 0.5f, 1.0f, 1.0f }
 		);
 	}
-	for (const auto& bullet : enemyBullets_) {
+	for (const Projectile* bullet : enemyBullets_) {
 		bullet->GetCollider().Draw(
 			viewProjectionMatrix,
 			1280.0f,
@@ -774,6 +808,7 @@ void GamePlayScene::Finalize() {
 	skydome_.reset();
 	playerBullets_.clear();
 	enemyBullets_.clear();
+	projectilePool_.reset();
 	reticle3D_.reset();
 	player_.reset();
 	enemySpawnController_.reset();
@@ -807,6 +842,7 @@ void GamePlayScene::StartMission()
 	player_->SetLocalRoll(0.0f);
 	playerBullets_.clear();
 	enemyBullets_.clear();
+	projectilePool_->Reset();
 	lockOnTargets_.clear();
 	lockAimFrames_.clear();
 	enemySpawnController_->Reset();
@@ -840,10 +876,10 @@ void GamePlayScene::DrawGameUi()
 	const Vector4 orange{ 1.0f, 0.6f, 0.15f, 1.0f };
 	const Vector4 cyan{ 0.2f, 0.9f, 0.9f, 1.0f };
 	const Vector4 panel{ 0.025f, 0.045f, 0.08f, 0.94f };
-	for (auto& bullet : playerBullets_) {
+	for (Projectile* bullet : playerBullets_) {
 		bullet->Draw();
 	}
-	for (auto& bullet : enemyBullets_) {
+	for (Projectile* bullet : enemyBullets_) {
 		bullet->Draw();
 	}
 	const auto phase = mission_.GetPhase();
@@ -1309,35 +1345,41 @@ void GamePlayScene::SpawnPlayerBullet()
 			position.y - start.y,
 			position.z - start.z
 		});
-		auto bullet = std::make_unique<HomingProjectile>();
-		bullet->Initialize(
-			spriteManager_.get(),
-			enemySpawnController_.get(),
-			lockedTarget,
-			start,
-			{
-				launchDirection.x * 0.13f,
-				launchDirection.y * 0.13f,
-				launchDirection.z * 0.13f
+		HomingProjectile* bullet = projectilePool_->Acquire<HomingProjectile>(
+			[this, lockedTarget, start, launchDirection](HomingProjectile& projectile) {
+				projectile.Initialize(
+					spriteManager_.get(),
+					enemySpawnController_.get(),
+					lockedTarget,
+					start,
+					{
+						launchDirection.x * 0.13f,
+						launchDirection.y * 0.13f,
+						launchDirection.z * 0.13f
+					}
+				);
 			}
 		);
-		playerBullets_.push_back(std::move(bullet));
+		playerBullets_.push_back(bullet);
 	}
 	if (!lockOnTargets_.empty()) {
 		return;
 	}
 
-	auto bullet = std::make_unique<NormalProjectile>();
-	bullet->Initialize(
-		spriteManager_.get(),
-		start,
-		{
-			direction.x * 0.15f,
-			direction.y * 0.15f,
-			direction.z * 0.15f
+	NormalProjectile* bullet = projectilePool_->Acquire<NormalProjectile>(
+		[this, start, direction](NormalProjectile& projectile) {
+			projectile.Initialize(
+				spriteManager_.get(),
+				start,
+				{
+					direction.x * 0.15f,
+					direction.y * 0.15f,
+					direction.z * 0.15f
+				}
+			);
 		}
 	);
-	playerBullets_.push_back(std::move(bullet));
+	playerBullets_.push_back(bullet);
 }
 
 void GamePlayScene::SpawnEnemyBullet()
@@ -1364,20 +1406,23 @@ void GamePlayScene::SpawnEnemyBullet()
 	start.y += direction.y * 0.8f;
 	start.z += direction.z * 0.8f;
 
-	auto bullet = std::make_unique<Projectile>();
-	bullet->Initialize(
-		spriteManager_.get(),
-		"Resources/circle2.png",
-		ProjectileOwner::Enemy,
-		start,
-		{
-			direction.x * 0.07f,
-			direction.y * 0.07f,
-			direction.z * 0.07f
-		},
-		{ 1.0f, 0.2f, 0.1f, 1.0f }
+	Projectile* bullet = projectilePool_->Acquire<Projectile>(
+		[this, start, direction](Projectile& projectile) {
+			projectile.Initialize(
+				spriteManager_.get(),
+				"Resources/circle2.png",
+				ProjectileOwner::Enemy,
+				start,
+				{
+					direction.x * 0.07f,
+					direction.y * 0.07f,
+					direction.z * 0.07f
+				},
+				{ 1.0f, 0.2f, 0.1f, 1.0f }
+			);
+		}
 	);
-	enemyBullets_.push_back(std::move(bullet));
+	enemyBullets_.push_back(bullet);
 }
 
 void GamePlayScene::UpdateProjectiles()
@@ -1435,9 +1480,9 @@ void GamePlayScene::CheckProjectileCollisions()
 		}
 	}
 
-	auto removeInactive = [](const std::unique_ptr<Projectile>& bullet) {
+	auto removeInactive = [](const Projectile* bullet) {
 		return !bullet->IsActive();
-		};
+	};
 
 	playerBullets_.erase(
 		std::remove_if(playerBullets_.begin(), playerBullets_.end(), removeInactive),
